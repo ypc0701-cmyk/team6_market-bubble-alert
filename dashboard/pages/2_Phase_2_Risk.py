@@ -95,7 +95,11 @@ st.caption("Evaluation below is retrospective for this model version; it was not
 auc = evaluation.loc[evaluation.split.eq("test") & evaluation.population.eq("universe") & evaluation.metric.eq("auc") & evaluation.model_version.eq(model.model_version)]
 served = auc.loc[auc.model_name.eq(model.model_name)]
 st.write(f"Served model: **{model.model_name}** · Version: **{model.model_version}**")
-st.write("Last trained: **Unavailable — trained_at is not yet provided by contract v0.3.**")
+trained_at = pd.to_datetime(model.get("trained_at"), utc=True, errors="coerce")
+if pd.isna(trained_at):
+    st.write("Last trained: **Unavailable**")
+else:
+    st.write(f"Last trained: **{trained_at:%Y-%m-%d %H:%M UTC}**")
 st.caption(f"Scores produced: {model.scored_at}. Scoring time is not training time.")
 if served.empty:
     st.info("No matching test evaluation is available for this model version.")
