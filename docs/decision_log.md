@@ -375,3 +375,11 @@ These entries were written before any universe ticker was selected and before an
 - Result: from 2024-10-01 to 2026-12-01 (544 trading days) the two dials agree on 209 days (38%). On every one of the other 335 days the larger-basket dial reads lower; it is never higher. Average level by year, official against larger basket: 2024 Q4 0.08 against 0.00; 2025 1.50 against 0.20; 2026 2.47 against 1.26. On the latest readings (2026-11-24 to 2026-12-01) both read Level 3, TOPPING.
 - Reading: our 11 break earlier and harder than the wider set of AI stocks, and the wider set has now reached the same reading. Today's Level 3 does not depend on which 11 names we picked.
 - Limit: part of the earlier signal is the hindsight already recorded under "Roster fixed after the breaks began": the 11 were chosen in October 2026, after most had broken. The universe has its own hindsight (today's ETF holdings, R7), so neither dial is an out-of-sample test of the past; the agreement today is the finding that holds.
+
+## R4 clarification: the test period ends on 2026-08-28
+
+- Recorded: 2026-12-02
+- Owner: Javier, Lane 3
+- Context: R4 ends the test period at "the last date with a final label (about 2026-08-21 at freeze)", and R6 scores it once. `weekly_labels` implemented the start but not the end (`as_of >= '2025-10-03'`). Since #111 the weekly run re-evaluates every Friday, so newly final labels would join the test set each week and the served model could change without any rule changing.
+- Decision: the test split is `2025-10-03` to `2026-08-28`. 2026-08-28 is the last weekly date whose 60 trading days had closed by the Nov 24 prices, and it is exactly the 48-week set evaluated on Nov 26, so the published R6 result is unchanged. The "about 2026-08-21" estimate predates moving the freeze to Nov 25. Weeks after 2026-08-28 get the split `gap` once their labels are final; they are still scored and shown, and are not used to choose the model.
+- No rule changed; this implements R4 as written.
