@@ -1,6 +1,12 @@
 {{ config(
     materialized='table',
-    enabled=(target.name == 'dev')
+    enabled=(
+        target.name == 'dev'
+        or (
+            target.name == 'prod'
+            and var('phase2_enable_prod_scoring', false)
+        )
+    )
 ) }}
 
 {% set models = [
@@ -62,7 +68,7 @@ with scoring_input as (
 
     select *
     from ML.PREDICT(
-        MODEL `{{ target.database }}.marts_dev.phase2_{{ model.name }}_dev`,
+        MODEL `{{ target.database }}.{{ var('phase2_model_dataset', 'marts_dev') }}.phase2_{{ model.name }}_dev`,
         (
             select
                 as_of,

@@ -1,6 +1,12 @@
 {{ config(
     materialized='table',
-    enabled=(target.name == 'dev')
+    enabled=(
+        target.name == 'dev'
+        or (
+            target.name == 'prod'
+            and var('phase2_enable_prod_scoring', false)
+        )
+    )
 ) }}
 
 -- Development-only scoring.

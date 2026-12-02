@@ -10,8 +10,11 @@ PROJECT = "market-bubble-alert"
 
 
 @contextmanager
-def airflow_credentials():
+def airflow_credentials(target="dev"):
     """Configure Lane 2 using Airflow's existing Google Cloud connection."""
+
+    if target not in ("dev", "prod"):
+        raise ValueError(f"Unsupported Airflow dbt target: {target}")
 
     from airflow.sdk import Connection
 
@@ -43,9 +46,9 @@ def airflow_credentials():
 
         profile.write_text(
             "ai_bubble_monitor:\n"
-            "  target: dev\n"
+            f"  target: {target}\n"
             "  outputs:\n"
-            "    dev:\n"
+            f"    {target}:\n"
             "      type: bigquery\n"
             "      method: service-account\n"
             f"      project: {PROJECT}\n"
@@ -72,7 +75,7 @@ def airflow_credentials():
         try:
             os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(keyfile)
             os.environ["LANE2_DBT_PROFILES_DIR"] = str(directory)
-            os.environ["LANE2_DBT_TARGET"] = "dev"
+            os.environ["LANE2_DBT_TARGET"] = target
             os.environ["LANE2_DBT_BIN"] = (
                 "/usr/local/airflow/dbt_venv/bin/dbt"
             )
