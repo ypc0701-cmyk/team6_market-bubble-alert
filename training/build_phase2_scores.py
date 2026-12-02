@@ -1,5 +1,6 @@
 """Build Phase 2 scores from a verified, machine-readable R6 decision."""
 
+import argparse
 import csv
 import json
 import subprocess
@@ -16,9 +17,12 @@ from validate_phase2_training import (
 )
 
 PROJECT = "market-bubble-alert"
-DATASET = "marts_dev"
+MODEL_DATASET = "marts_dev"
+OUTPUT_DATASET = "marts" if DBT_TARGET == "prod" else "marts_dev"
 
-OUTPUT = ROOT / "evaluation" / "output"
+OUTPUT = ROOT / "evaluation" / (
+    "output_prod" if DBT_TARGET == "prod" else "output"
+)
 DECISION_FILE = OUTPUT / "serving_decision.json"
 EVALUATION_CSV = OUTPUT / "model_evaluation.csv"
 
@@ -40,7 +44,7 @@ def validate_evaluation():
 
     if (
         decision.get("bigquery_project") != PROJECT
-        or decision.get("bigquery_dataset") != DATASET
+        or decision.get("bigquery_dataset") != OUTPUT_DATASET
     ):
         raise ValueError("Serving decision has the wrong BigQuery source")
 
@@ -53,7 +57,7 @@ def validate_evaluation():
     expected = {}
 
     for name in sorted(ALLOWED_MODELS):
-        model_id = f"{PROJECT}.{DATASET}.phase2_{name}_dev"
+        model_id = f"{PROJECT}.{MODEL_DATASET}.phase2_{name}_dev"
         raw = client.get_model(model_id).to_api_repr()
         expected[name] = f"{name}-dev-{raw['creationTime']}"
 
@@ -105,9 +109,20 @@ def validate_evaluation():
 
 
 def main():
-    if DBT_TARGET != "dev":
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--enable-prod",
+        action="store_true",
+        help="Explicitly permit writing Phase 2 scores to production",
+    )
+    args = parser.parse_args()
+
+    if DBT_TARGET not in ("dev", "prod"):
+        raise RuntimeError(f"Unsupported dbt target: {DBT_TARGET}")
+
+    if DBT_TARGET == "prod" and not args.enable_prod:
         raise RuntimeError(
-            "Production scoring is not enabled yet."
+            "Production scoring requires --enable-prod."
         )
 
     served = validate_evaluation()
@@ -122,7 +137,11 @@ def main():
         "--project-dir", str(DBT_PROJECT_DIR),
         "--profiles-dir", str(DBT_PROFILES_DIR),
         "--target", DBT_TARGET,
-        "--vars", f"phase2_served_model: {served}",
+        "--vars", (
+            f"phase2_served_model: {served}\n"
+            "phase2_enable_prod_scoring: "
+            + ("true" if DBT_TARGET == "prod" else "false")
+        ),
     ]
 
     subprocess.run(command, check=True, cwd=ROOT)

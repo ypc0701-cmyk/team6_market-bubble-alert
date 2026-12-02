@@ -17,5 +17,5 @@ opentelemetry-semantic-conventions==0.63b1
 
 # Lane 2 remote MLflow experiment tracking client
 mlflow-skinny==2.22.0
-numpy
-google-auth
+numpy==2.5.4
+google-auth==2.62.0

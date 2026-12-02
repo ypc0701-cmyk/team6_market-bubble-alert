@@ -15,10 +15,10 @@ from validate_phase2_training import DBT_TARGET
 PROJECT = "market-bubble-alert"
 DATASET = "marts_dev"
 EXPERIMENT = "phase2-bigquery-ml-dev"
-SERVED_MODEL = "baseline_vol"
 
 ROOT = Path(__file__).resolve().parents[1]
 EVALUATION_CSV = ROOT / "evaluation/output/model_evaluation.csv"
+DECISION_FILE = ROOT / "evaluation/output/serving_decision.json"
 
 MODELS = [
     "baseline_drawdown",
@@ -103,6 +103,26 @@ def register_models():
 
     records = build_tracking_records()
 
+    decision = json.loads(DECISION_FILE.read_text(encoding="utf-8"))
+    served_model = decision.get("served_model")
+
+    if served_model not in MODELS:
+        raise ValueError(f"Invalid R6 served model: {served_model}")
+
+    if (
+        decision.get("bigquery_project") != PROJECT
+        or decision.get("bigquery_dataset") != DATASET
+    ):
+        raise ValueError("R6 decision references an unexpected dataset")
+
+    current_versions = {
+        record["model_name"]: record["model_version"]
+        for record in records
+    }
+
+    if decision.get("model_versions") != current_versions:
+        raise ValueError("R6 decision model versions do not match MLflow records")
+
     mlflow.set_experiment(EXPERIMENT)
     client = MlflowClient()
 
@@ -130,7 +150,7 @@ def register_models():
                 "environment": "dev",
                 "storage_type": "bigquery_ml_reference",
                 "selected_for_serving": str(
-                    record["model_name"] == SERVED_MODEL
+                    record["model_name"] == served_model
                 ).lower(),
             })
 

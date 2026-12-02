@@ -1,4 +1,12 @@
-"""Lane 2 Phase 2 development-only weekly workflow."""
+"""Lane 2 weekly production scoring using existing development-trained models.
+
+Runs Fridays at 22:30 UTC, subject to successful completion of
+prices_daily.dbt_build. The cross-DAG dependency is not yet implemented;
+keep this DAG paused until it is implemented and validated in Astro.
+
+This workflow publishes production predictions, evaluation, and scores.
+It does not retrain models.
+"""
 
 from datetime import datetime, timedelta
 
@@ -31,18 +39,18 @@ def notify_slack_on_failure(context):
 
 @dag(
     dag_id="lane2_phase2_weekly_dev",
-    schedule="0 23 * * 0",
+    schedule="30 22 * * 5",
     start_date=datetime(2026, 11, 1),
     catchup=False,
     is_paused_upon_creation=True,
     max_active_runs=1,
     default_args={
         "owner": "lane2",
-        "retries": 0,
+        "retries": 2,
         "retry_delay": timedelta(minutes=5),
         "on_failure_callback": notify_slack_on_failure,
     },
-    tags=["lane2", "phase2", "development"],
+    tags=["lane2", "phase2", "production-scoring"],
 )
 def lane2_phase2_weekly_dev():
 
@@ -63,9 +71,10 @@ def lane2_phase2_weekly_dev():
             sys.executable,
             script,
             "--airflow",
+            "--prod-scoring",
         ]
 
-        print("Running Lane 2 development workflow", flush=True)
+        print("Running Lane 2 production scoring workflow", flush=True)
 
         subprocess.run(
             command,

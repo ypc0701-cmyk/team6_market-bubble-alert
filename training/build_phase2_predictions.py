@@ -1,5 +1,6 @@
 """Build Phase 2 predictions using current BigQuery model metadata."""
 
+import argparse
 import subprocess
 
 from validate_phase2_training import (
@@ -39,19 +40,36 @@ def get_model_timestamps():
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--enable-prod",
+        action="store_true",
+        help="Explicitly permit writing Phase 2 predictions to production",
+    )
+    args = parser.parse_args()
+
+    if DBT_TARGET not in ("dev", "prod"):
+        raise RuntimeError(f"Unsupported dbt target: {DBT_TARGET}")
+
+    if DBT_TARGET == "prod" and not args.enable_prod:
+        raise RuntimeError(
+            "Production predictions require --enable-prod."
+        )
+
     timestamps = get_model_timestamps()
 
-    yaml_lines = ["phase2_model_timestamps:"]
+    yaml_lines = [
+        "phase2_enable_prod_scoring: "
+        + ("true" if DBT_TARGET == "prod" else "false"),
+        f"phase2_model_dataset: {DATASET}",
+        "phase2_model_timestamps:",
+    ]
 
     for name in MODELS:
         yaml_lines.append(f"  {name}: {timestamps[name]}")
 
     dbt_vars = "\n".join(yaml_lines)
 
-    if DBT_TARGET != "dev":
-        raise RuntimeError(
-            "Production predictions are not enabled yet."
-        )
     command = [
         str(DBT_BIN),
         "build",
