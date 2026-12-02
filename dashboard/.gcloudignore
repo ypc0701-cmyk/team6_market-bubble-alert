@@ -7,3 +7,5 @@
 !pages/**
 !fixtures/
 !fixtures/**
+
+!phase2_data.py

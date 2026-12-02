@@ -1,5 +1,10 @@
 """Phase 2 preview using the unmodified PR #99 contract fixtures."""
 from pathlib import Path
+import os
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from phase2_data import load_live, expected_members
 
 import altair as alt
 import pandas as pd
@@ -7,8 +12,13 @@ import streamlit as st
 
 st.set_page_config(page_title="AI stock risk · Phase 2", layout="wide")
 st.title("AI stock risk · Phase 2")
-st.warning("DUMMY DATA — All probabilities, ranks and evaluation results below are made up. This is a layout preview, not model output.")
-st.caption("Contract v0.3 draft · PR #99 · fixture version dummy-0")
+mode = st.sidebar.radio("Data mode", ["Dummy preview", "Live"], index=1 if os.getenv("PHASE2_DATA_MODE") == "live" else 0)
+preview = mode == "Dummy preview"
+if preview:
+    st.warning("DUMMY DATA — All probabilities, ranks and evaluation results below are made up. This is a layout preview, not model output.")
+    st.caption("Contract v0.3 · fixture version dummy-0")
+else:
+    st.caption("Live mode · no dummy fallback")
 
 ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "phase2"
 
@@ -19,13 +29,39 @@ def load_preview():
             ("model_scores", "model_evaluation", "universe_dial_daily", "weekly_features")}
 
 
-data = load_preview()
+@st.cache_data(ttl=60)
+def load_production(project, dataset):
+    return load_live(project, dataset)
+
+if st.sidebar.button("Refresh Phase 2 data"):
+    load_preview.clear()
+    load_production.clear()
+
+if preview:
+    data = load_preview()
+else:
+    data, notes, source = load_production(os.getenv("GCP_PROJECT", "market-bubble-alert"), os.getenv("BQ_DATASET", "marts"))
+    st.caption("Data source: " + source)
+    for note in notes:
+        st.warning(note)
+    if data["model_scores"].empty:
+        st.error("Live scores are not ready. Production tables or access must be provided before live verification. No dummy results are shown.")
+        st.stop()
 scores = data["model_scores"]
+if scores.empty:
+    st.info("No scores are available.")
+    st.stop()
 week = st.selectbox("Weekly score date", sorted(scores.as_of.unique(), reverse=True))
 latest = scores.loc[scores.as_of.eq(week)].copy()
 basket = latest.loc[latest.role.eq("our_basket")].sort_values("prob_drop_20pct_60d", ascending=False)
 universe = latest.loc[latest.role.eq("universe")]
-expected = sorted(data["weekly_features"].loc[lambda d: d.role.eq("our_basket"), "ticker"].unique())
+expected = (sorted(data["weekly_features"].loc[lambda d: d.role.eq("our_basket"), "ticker"].unique())
+            if preview else expected_members(data, week))
+coverage = str(len(expected)) if expected else "unknown"
+if not preview:
+    latest_date = pd.Timestamp(scores.as_of.max()).date()
+    if (pd.Timestamp.now(tz="America/New_York").date() - latest_date).days > 7:
+        st.warning(f"Scores may be stale: latest score date is {latest_date}.")
 missing = sorted(set(expected) - set(basket.ticker))
 
 st.header("Risk compared with the wider AI universe")
@@ -40,7 +76,7 @@ else:
     b.metric("Universe median probability", f"{um:.1%}")
     c.metric("Median difference", f"{(bm-um)*100:+.1f} pp")
     comparison = "higher" if bm > um else "lower" if bm < um else "equal"
-    st.info(f"In this dummy example, the scored basket's median risk is {comparison} than the universe median. Coverage: {len(basket)}/{len(expected)} basket names; {len(universe)} universe names.")
+    st.info(f"{'In this dummy example, ' if preview else ''}The scored basket's median risk is {comparison} relative to the universe median. Coverage: {len(basket)}/{coverage} basket names; {len(universe)} universe names.")
     plot = latest.assign(Population=latest.role.map({"our_basket": "Our basket", "universe": "AI universe"}))
     chart = alt.Chart(plot).mark_circle(size=100, opacity=.8).encode(
         x=alt.X("prob_drop_20pct_60d:Q", title="Predicted drop probability", axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 1])),
@@ -56,7 +92,7 @@ else:
     table["Probability"] = table.prob_drop_20pct_60d.map(lambda x: f"{x:.1%}")
     table["Universe insertion rank"] = table.apply(lambda r: f"{int(r.rank_in_universe)} / {int(r.universe_size)}", axis=1)
     table["Comparison"] = table.rank_in_universe.map(lambda r: "Above all scored universe names" if r == 1 else f"{int(r)-1} universe names have higher risk")
-    table["Weekly change"] = table.prob_change_1w.map(lambda x: "N/A — first scored week" if pd.isna(x) else f"{100*x:+.1f} pp")
+    table["Weekly change"] = table.prob_change_1w.map(lambda x: "N/A — first scored week" if pd.isna(x) and preview else "N/A — unavailable" if pd.isna(x) else f"{100*x:+.1f} pp")
     st.dataframe(table[["ticker", "Probability", "Comparison", "Universe insertion rank", "Weekly change"]], hide_index=True)
     st.caption("Rank 1 is highest risk. Basket ranks indicate where each name would sit among universe names; ties can share a rank. Weekly changes are percentage points.")
     selected = st.selectbox("Stock probability history", basket.ticker.tolist())
@@ -68,9 +104,9 @@ else:
         color=alt.Color("model_version:N", title="Model version"),
         tooltip=["ticker", "as_of:T", alt.Tooltip("prob_drop_20pct_60d:Q", format=".1%")]
     ).properties(height=180), use_container_width=True)
-    st.caption("Two dummy weeks illustrate navigation, not a reliable trend. Model changes can also change probabilities.")
+    st.caption("Two dummy weeks illustrate navigation, not a reliable trend. Model changes can also change probabilities." if preview else "Model changes can also change probabilities. Historical scores may have been generated retrospectively.")
 if missing:
-    st.info("Not scored: " + ", ".join(missing) + ". SPCX has insufficient history under the 126-trading-day rule. No missing score is treated as zero risk.")
+    st.info("Not scored: " + ", ".join(missing) + (". SPCX has insufficient history under the 126-trading-day rule." if preview else ". Check eligibility and price coverage for this week.") + " No missing score is treated as zero risk.")
 
 st.header("Robustness check")
 dials = data["universe_dial_daily"].sort_values("trade_date")
@@ -86,7 +122,8 @@ else:
     left.metric("Official dial", f"{level} · {labels.get(level, 'Unknown')}")
     right.metric("Larger-basket dial", f"{int(dial.universe_dial_level)} · {dial.universe_dial_label}")
 st.write("Agreement suggests the pattern extends beyond our selected basket; disagreement suggests the reading depends on basket composition. Neither establishes predictive accuracy.")
-st.caption("Dummy fixtures use 118 valid dial members and 9 scored universe names; they are illustrative populations, not the final selected universe.")
+if preview:
+    st.caption("Dummy fixtures use 118 valid dial members and 9 scored universe names; they are illustrative populations, not the final selected universe.")
 
 st.header("Model card")
 model = latest.iloc[0]
@@ -115,14 +152,16 @@ else:
     beat = row.beats_best_baseline
     if pd.isna(beat):
         st.info("Baseline superiority has not been established for the served model.")
+    elif model.model_name in {"baseline_drawdown", "baseline_vol"}:
+        st.info("The served model is a simple baseline; an ML improvement is not established here.")
     elif str(beat).lower() == "true":
-        st.success("Dummy evaluation reports an improvement over the best baseline.")
+        st.success("Evaluation reports an improvement over the best baseline.")
     else:
-        st.info("Dummy evaluation does not establish an improvement over the best baseline, even if the point estimate is higher.")
+        st.info("Evaluation does not establish an improvement over the best baseline, even if the point estimate is higher.")
     st.caption(f"Evaluated: {row.evaluated_at}. Historical test performance does not validate outcomes for newly issued forecasts.")
     comparison = evaluation.loc[evaluation.split.eq("test") & evaluation.population.eq("universe") & evaluation.model_version.eq(model.model_version)]
     comparison = comparison.loc[comparison.model_name.isin([model.model_name, "baseline_drawdown", "baseline_vol"])]
-    comparison = comparison.pivot(index="model_name", columns="metric", values="value")
+    comparison = comparison.sort_values("evaluated_at").drop_duplicates(["model_name", "metric"], keep="last").pivot(index="model_name", columns="metric", values="value")
     st.dataframe(comparison.reindex(columns=["auc", "precision_top_decile", "brier"]).round(3), hide_index=False)
     st.caption("AUC measures discrimination, not accuracy. Top-decile precision measures events among the highest-risk 10%; Brier measures probability error (lower is better).")
-st.caption("Known limits: a current ETF-holdings universe introduces hindsight and survivorship bias; stocks and overlapping forward windows are dependent. All figures on this page are dummy examples.")
+st.caption("Known limits: a current ETF-holdings universe introduces hindsight and survivorship bias; stocks and overlapping forward windows are dependent. " + ("All figures on this page are dummy examples." if preview else "See the evaluation report for measured limitations."))
