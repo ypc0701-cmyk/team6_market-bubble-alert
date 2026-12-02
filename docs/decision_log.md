@@ -338,3 +338,40 @@ These entries were written before any universe ticker was selected and before an
 - Decision: accepted. The test is read as "identical given the same adjusted prices"; a vendor re-adjustment is not a logic change, and it would happen on any re-pull. The re-adjusted series is the correct one, so the new values stand.
 - Consequence: any full re-pull can move old drawdowns in the third or fourth decimal for dividend payers, and a value sitting on a threshold can flip. The Lane 1 README (#106) says so.
 
+
+## R3 applied: training base rate 23.2%, the label stands
+
+- Recorded: 2026-12-02
+- Owner: Javier, Lane 3; computed by Ahrar, Lane 2 (#103)
+- Result: on training rows only (universe, model-eligible, final labels, weekly dates 2021-01-08 to 2024-06-28), 21,813 rows and a 23.2% share of 1s. That is inside the pre-registered 10% to 40% band, so the label stays at a 20% fall within 60 trading days, measured on the lowest close. The check runs on every build as the dbt test `phase2_label_base_rate_in_band`; it passed again on 2026-12-02 on labels rebuilt from current prices.
+- No rule changed.
+
+## R6 and R7 applied: the model does not beat the baselines; the volatility baseline is served
+
+- Recorded: 2026-12-02
+- Owner: Javier, Lane 3
+- Source: `marts_dev.model_evaluation`, written by `evaluation/evaluate_phase2.py` on 2026-11-26 from the development models (BigQuery ML, model versions `*-dev-17956*`). These are development numbers; they are refreshed once the production weekly run exists, and the rules below do not change.
+- Universe population, 90% block-bootstrap intervals (blocks of 13 weeks, 1,000 resamples):
+
+| Model | Validation AUC | Test AUC | Test precision, top 10% | Test Brier |
+|---|---|---|---|---|
+| Drawdown only | 0.498 | 0.600 (0.550 to 0.655) | 0.493 | 0.225 |
+| Volatility only | 0.554 | 0.621 (0.554 to 0.674) | 0.567 | 0.219 |
+| Logistic regression | 0.566 | 0.632 (0.564 to 0.683) | 0.591 | 0.221 |
+| Boosted trees | 0.585 | 0.566 (0.489 to 0.622) | 0.447 | 0.251 |
+
+  Test period: 6,642 rows over 48 weeks, base rate 33.5%. Validation: 5,142 rows over 39 weeks, base rate 29.8%.
+- Applying R6 as written: boosted trees is the candidate (higher validation AUC of the two ML models, 0.585 against 0.566). Volatility only is the best baseline (validation AUC 0.554 against 0.498). On the test period the interval of (boosted trees AUC minus volatility AUC) does not lie above zero, so the candidate does not beat the baselines and `baseline_vol` is served.
+- Plain reading: every model ranks risk somewhat better than chance (test AUC about 0.6, top-decile precision 0.45 to 0.59 against a 0.335 base rate), and a stock's own recent volatility does as well as either ML model.
+- Observation, not a decision: logistic regression's test AUC interval against the volatility baseline does lie above zero. It is not served, because R6 selects the candidate on validation, where logistic regression lost to boosted trees. Choosing it now would be picking the winner after seeing the test period, which R6 exists to prevent.
+- Our 11 against the universe (R7 item 3): 10 of the 11 are scored; SPCX lacks the 126 trading days of history a score needs. On the test period they fell 20% or more within 60 trading days on 67.3% of weekly rows (480 rows, 48 weeks), against 33.5% for the universe. Under the served model, the median of their average percentile ranks from 2025-10-03 to date is 0.09, meaning the typical name sat among the riskiest 9% of the universe; CIFR, IREN and NBIS averaged in the riskiest 5%, AI the least risky at 0.42. Because the served model ranks by volatility, "riskier" here partly means "more volatile"; the doubled rate of 20% falls is the independent evidence. Inside our basket no model ranks names usefully (test AUC 0.40 to 0.50), because nearly all of them carry high risk.
+- Still to report (R7 items 1 and 2): base rate and AUC by calendar year, the share of training positives in 2022, and the hindsight check on names with five years of history in January 2021. The script writes these to `r7_by_year.csv` and `r7_hindsight.csv`; they are added here with the production run.
+
+## Larger-basket dial: robustness result
+
+- Recorded: 2026-12-02
+- Owner: Javier, Lane 3 (#83)
+- Verification: `universe_dial_daily` and everything upstream built on BigQuery for the first time on 2026-12-02 (`dbt build --select +universe_dial_daily --target dev`); all its tests and all Phase 1 mart tests pass. It reaches `marts` with the next Astronomer deploy.
+- Result: from 2024-10-01 to 2026-12-01 (544 trading days) the two dials agree on 209 days (38%). On every one of the other 335 days the larger-basket dial reads lower; it is never higher. Average level by year, official against larger basket: 2024 Q4 0.08 against 0.00; 2025 1.50 against 0.20; 2026 2.47 against 1.26. On the latest readings (2026-11-24 to 2026-12-01) both read Level 3, TOPPING.
+- Reading: our 11 break earlier and harder than the wider set of AI stocks, and the wider set has now reached the same reading. Today's Level 3 does not depend on which 11 names we picked.
+- Limit: part of the earlier signal is the hindsight already recorded under "Roster fixed after the breaks began": the 11 were chosen in October 2026, after most had broken. The universe has its own hindsight (today's ETF holdings, R7), so neither dial is an out-of-sample test of the past; the agreement today is the finding that holds.
