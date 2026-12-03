@@ -19,3 +19,4 @@ opentelemetry-semantic-conventions==0.63b1
 mlflow-skinny==2.22.0
 numpy==2.5.4
 google-auth==2.62.0
+db-dtypes==1.9.0  # evaluation/evaluate_phase2.py uses .to_dataframe() on DATE columns

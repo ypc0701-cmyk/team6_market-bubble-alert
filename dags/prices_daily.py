@@ -8,6 +8,8 @@ Needs on the deployment: Airflow connection google_cloud_default (service accoun
 and secret env vars TIINGO_API_KEY and SLACK_WEBHOOK_URL.
 
 Tasks: extract_and_load >> dbt_build
+When dbt_build succeeds it emits the Asset "prices_daily_done". lane2_phase2_weekly_dev is scheduled
+on that Asset, so Friday scoring starts only after Friday's prices and marts are in.
 dbt_build runs `dbt build --target prod` (staging + marts + seed + tests). The prod target
 writes to datasets `staging` and `marts`; any other target writes to `*_<target>` (see
 dbt/macros/generate_schema_name.sql). A failing model or test fails the run and alerts Slack.
@@ -15,10 +17,13 @@ dbt/macros/generate_schema_name.sql). A failing model or test fails the run and 
 from datetime import datetime, timedelta
 
 import pendulum
-from airflow.sdk import dag, get_current_context, task
+from airflow.sdk import Asset, dag, get_current_context, task
 
 DBT_BIN = "/usr/local/airflow/dbt_venv/bin/dbt"
 DBT_PROJECT_DIR = "/usr/local/airflow/dbt"
+
+# "Done" signal for downstream DAGs. Emitted only when dbt_build succeeds (after its retries).
+PRICES_DONE = Asset("prices_daily_done")
 
 
 def notify_slack_on_failure(context):
@@ -77,7 +82,7 @@ def prices_daily():
         return {"rows": len(df), "tickers": int(df["ticker"].nunique()),
                 "sources": sorted(df["source"].unique().tolist())}
 
-    @task(retries=1)
+    @task(retries=1, outlets=[PRICES_DONE])
     def dbt_build():
         import json
         import os
