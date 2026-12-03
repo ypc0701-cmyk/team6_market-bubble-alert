@@ -111,7 +111,11 @@ select
             then 'train'
         when as_of between '2024-10-04' and '2025-06-27'
             then 'validation'
-        when as_of >= '2025-10-03'
+        -- R4: the test period is fixed at the freeze. 2026-08-28 is the last
+        -- weekly date whose 60-day label was final when R6 was applied
+        -- (Nov 26 evaluation, 48 weeks). Later weeks stay out of 'test' so the
+        -- weekly re-evaluation cannot change the served model.
+        when as_of between '2025-10-03' and '2026-08-28'
             then 'test'
         else 'gap'
     end as split,
