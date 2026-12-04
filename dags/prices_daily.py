@@ -128,6 +128,13 @@ def prices_daily():
                 tail = [ln for ln in result.stdout.splitlines() if "Done." in ln or "ERROR" in ln][-3:]
                 raise AirflowFailException("dbt build failed: " + " | ".join(tail))
 
+        # Tell downstream DAGs which market date these prices are for (not when they finished),
+        # so a late Friday run is still scored as Friday.
+        ctx = get_current_context()
+        run_date = (ctx.get("data_interval_end") or ctx.get("logical_date") or pendulum.now("UTC")).date()
+        ctx["outlet_events"][PRICES_DONE].extra = {"run_date": run_date.isoformat()}
+        print(f"Emitted prices_daily_done for run_date={run_date}")
+
     extract_and_load() >> dbt_build()
 
 
