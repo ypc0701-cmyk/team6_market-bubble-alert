@@ -14,6 +14,7 @@ import hashlib
 import io
 import os
 import time
+import uuid
 from datetime import date, timedelta
 
 import pandas as pd
@@ -180,24 +181,42 @@ def to_gcs(df, tickers, start, end, credentials=None, prefix="news"):
 
 
 def to_bigquery(uri, start, end, tickers, credentials=None, table_id=TABLE):
-    """Delete the (date range, ticker) slice, then append. Reruns never duplicate, and a run for
-    a few tickers never touches the others."""
+    """Replace the (date range, ticker) slice in one transaction, so a failed load never leaves
+    the slice half-deleted. Reruns never duplicate, and a run for a few tickers never touches the
+    others.
+
+    1. Load the parquet into a short-lived staging table (expires in 1 day as a safety net).
+    2. In one BigQuery transaction: delete the slice from the target, insert the staging rows.
+       If anything fails, BigQuery rolls the whole transaction back.
+    3. Drop the staging table.
+    """
     bq = bigquery.Client(project=PROJECT, credentials=credentials)
     table = bigquery.Table(table_id, schema=SCHEMA)
     table.time_partitioning = bigquery.TimePartitioning(field="published_date")
     table.clustering_fields = ["ticker"]
     bq.create_table(table, exists_ok=True)
-    bq.query(
-        f"DELETE FROM `{table_id}` WHERE published_date BETWEEN @start AND @end "
-        f"AND ticker IN UNNEST(@tickers)",
-        job_config=bigquery.QueryJobConfig(query_parameters=[
-            bigquery.ScalarQueryParameter("start", "DATE", start),
-            bigquery.ScalarQueryParameter("end", "DATE", end),
-            bigquery.ArrayQueryParameter("tickers", "STRING", sorted(set(tickers)))]),
-    ).result()
-    bq.load_table_from_uri(uri, table_id, job_config=bigquery.LoadJobConfig(
-        source_format=bigquery.SourceFormat.PARQUET,
-        write_disposition="WRITE_APPEND", schema=SCHEMA)).result()
+
+    stage_id = f"{table_id}__stage_{uuid.uuid4().hex[:10]}"
+    stage = bigquery.Table(stage_id, schema=SCHEMA)
+    stage.expires = pd.Timestamp.now(tz="UTC").to_pydatetime() + timedelta(days=1)
+    bq.create_table(stage)
+    try:
+        bq.load_table_from_uri(uri, stage_id, job_config=bigquery.LoadJobConfig(
+            source_format=bigquery.SourceFormat.PARQUET,
+            write_disposition="WRITE_TRUNCATE", schema=SCHEMA)).result()
+        cols = ", ".join(COLS)
+        bq.query(
+            f"""BEGIN TRANSACTION;
+DELETE FROM `{table_id}` WHERE published_date BETWEEN @start AND @end AND ticker IN UNNEST(@tickers);
+INSERT INTO `{table_id}` ({cols}) SELECT {cols} FROM `{stage_id}`;
+COMMIT TRANSACTION;""",
+            job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("start", "DATE", start),
+                bigquery.ScalarQueryParameter("end", "DATE", end),
+                bigquery.ArrayQueryParameter("tickers", "STRING", sorted(set(tickers)))]),
+        ).result()
+    finally:
+        bq.delete_table(stage_id, not_found_ok=True)
     n = list(bq.query(f"SELECT COUNT(*) FROM `{table_id}`").result())[0][0]
     print(f"{table_id} now has {n} rows")
 
