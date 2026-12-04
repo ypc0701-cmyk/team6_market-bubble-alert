@@ -96,9 +96,12 @@ def lane2_phase2_weekly_dev():
 
     @task
     def run_weekly_pipeline():
+        import json
         import os
         import subprocess
         import sys
+
+        from airflow.sdk import Connection
 
         root = "/usr/local/airflow"
         script = os.path.join(
@@ -114,12 +117,32 @@ def lane2_phase2_weekly_dev():
             "--prod-scoring",
         ]
 
+        # Read the connection inside the Airflow task, where the
+        # Airflow 3 task-runner connection context is available.
+        key = Connection.get(
+            "google_cloud_default"
+        ).extra_dejson["keyfile_dict"]
+
+        if isinstance(key, str):
+            key = json.loads(key)
+
+        if not isinstance(key, dict) or key.get("type") != "service_account":
+            raise ValueError(
+                "google_cloud_default must contain service-account credentials"
+            )
+
+        # Pass credentials through the child environment, not CLI args.
+        # Never print the environment or the credential contents.
+        env = os.environ.copy()
+        env["LANE2_GCP_KEY_JSON"] = json.dumps(key)
+
         print("Running Lane 2 production scoring workflow", flush=True)
 
         subprocess.run(
             command,
             cwd=root,
             check=True,
+            env=env,
         )
 
     friday_or_manual() >> run_weekly_pipeline()
