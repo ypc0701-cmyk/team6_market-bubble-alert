@@ -29,7 +29,7 @@ DATASET = "marts"
 TABLE = f"{PROJECT}.{DATASET}.weekly_briefs"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 LOCATION = "global"
-PROMPT_VERSION = "brief-v1"
+PROMPT_VERSION = "brief-v1.1"
 
 # Integers up to this size may appear without being in the facts (counts such as
 # "three names"), but never with a % sign. Everything else must match a fact.
@@ -41,7 +41,8 @@ DIAL_SQL = f"""
 SELECT trade_date, dial_level, dial_label, dial_explanation, badge, is_armed, armed_since,
        divergence_run_days, is_held_today, breadth, spec_members_broken, spec_members_valid,
        spec_median_drawdown, mega_median_drawdown, spx_distance, concentration_distance,
-       credit_status, cond_divergence, cond_deterioration, cond_repricing
+       credit_status, cond_divergence, cond_deterioration, cond_repricing,
+       quiet_days_used, armed_ceiling_date
 FROM `{PROJECT}.{DATASET}.daily_signals`
 WHERE trade_date <= @as_of
 ORDER BY trade_date DESC
@@ -93,6 +94,25 @@ JOIN week USING (as_of)
 LEFT JOIN names n ON n.ticker = UPPER(s.ticker)
 """
 
+BASKET_SQL = f"""
+SELECT UPPER(ticker) AS ticker, company_name
+FROM `{PROJECT}.{DATASET}.basket_members`
+WHERE basket = 'speculative'
+  AND SAFE_CAST(CAST(added_date AS STRING) AS DATE) <= @as_of
+  AND (SAFE_CAST(NULLIF(CAST(removed_date AS STRING), '') AS DATE) IS NULL
+       OR SAFE_CAST(CAST(removed_date AS STRING) AS DATE) > @as_of)
+"""
+
+# One-line meanings, from docs/methodology.md section 3 (levels) and section 2 (conditions).
+LEVEL_MEANINGS = {
+    "0 CALM": "not armed, and no condition true",
+    "1 STRAIN": "early signs without confirmation (divergence not yet held, credit at watch, or armed with nothing stronger true)",
+    "2 DIVERGENCE": "armed (the junk-first breakdown is on record) while the S&P 500 is still within 5% of its high",
+    "3 TOPPING": "armed, and the broad market has started to give way (at least one deterioration condition true)",
+    "4 REPRICING": "armed, and the decline has reached the giants (repricing condition true)",
+    "5 WASHOUT": "a full bear: S&P 500 at least 20% below its high, breadth at 90% or more, credit at stress",
+}
+
 EVAL_SQL = f"""
 SELECT model_name, metric, value, ci_low, ci_high
 FROM `{PROJECT}.{DATASET}.model_evaluation`
@@ -111,6 +131,11 @@ def pct(x, digits=1, signed=True):
     return s
 
 
+def pts(x, digits=1):
+    """A change in probability, 0.034 -> '+3.4 pts'."""
+    return "n/a" if x is None else f"{x * 100:+.{digits}f} pts"
+
+
 def num(x, digits=2):
     return "n/a" if x is None else f"{x:.{digits}f}"
 
@@ -127,6 +152,44 @@ def query(bq, sql, as_of):
 
     cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("as_of", "DATE", as_of)])
     return [dict(r) for r in bq.query(sql, job_config=cfg).result()]
+
+
+def transitions(d):
+    """Each neighbouring level's trigger, which legs are already met, and how far the rest are.
+    Distances are computed here, in code, so the model never has to do arithmetic."""
+    spx, mega, conc = d["spx_distance"], d["mega_median_drawdown"], d["concentration_distance"]
+    breadth, credit = d["breadth"], d["credit_status"]
+
+    def gap(value, threshold):  # percentage points still to fall before value <= threshold
+        if value is None:
+            return "n/a"
+        g = (value - threshold) * 100
+        return "already met" if g <= 0 else f"{g:.1f} pts further to fall"
+
+    up4 = {
+        "trigger": "Level 4 REPRICING: armed, S&P 500 at least 10% below its high, AND (megacap median at least 15% below its high OR concentration ratio at least 5% below its 126-day high)",
+        "sp500_leg": gap(spx, -0.10),
+        "megacap_leg": gap(mega, -0.15),
+        "concentration_leg": gap(conc, -0.05),
+    }
+    up5 = {
+        "trigger": "Level 5 WASHOUT: S&P 500 at least 20% below its high AND breadth at 90% or more AND credit at stress",
+        "sp500_leg": gap(spx, -0.20),
+        "breadth_leg": "already met" if breadth is not None and breadth >= 0.90 else "not met",
+        "credit_leg": "already met" if credit == "stress" else f"not met (credit is {credit})",
+    }
+    down = {
+        "trigger": "Level 3 needs at least one deterioration condition: S&P 500 at least 5% below its high, OR concentration ratio at least 5% below its 126-day high, OR credit at stress. If none holds while armed, the dial drops to Level 2 (S&P within 5% of its high) or Level 1.",
+        "sp500_deterioration": "true" if spx is not None and spx <= -0.05 else "false",
+        "concentration_deterioration": "true" if conc is not None and conc <= -0.05 else "false",
+        "credit_deterioration": "true" if credit == "stress" else "false",
+    }
+    disarm = {
+        "rule": "armed ends after 18 quiet months (378 quiet trading days; the clock is paused at Level 3 and above) or at the 36-month ceiling, whichever comes first",
+        "quiet_days_used": d["quiet_days_used"],
+        "ceiling_date": iso(d["armed_ceiling_date"]),
+    }
+    return {"up_to_level_4": up4, "up_to_level_5": up5, "down_from_level_3": down, "disarming": disarm}
 
 
 def build_facts(bq, as_of):
@@ -166,6 +229,8 @@ def build_facts(bq, as_of):
         },
         "sources": ["marts.daily_signals"],
     }
+    facts["dial"]["level_meanings"] = LEVEL_MEANINGS
+    facts["dial"]["what_would_move_it"] = transitions(d)
 
     try:
         u = query(bq, UNIVERSE_DIAL_SQL, as_of)
@@ -194,9 +259,14 @@ def build_facts(bq, as_of):
                 "ticker": r["ticker"],
                 "company": r["company_name"] or r["ticker"],
                 "prob_drop_20pct_60d": pct(r["prob_drop_20pct_60d"], 0, signed=False),
-                "change_vs_last_week": pct(r["prob_change_1w"], 0) if r["prob_change_1w"] is not None else "n/a",
+                "change_vs_last_week": pts(r["prob_change_1w"]),
                 "rank": f"{r['rank_in_universe']} of {r['universe_size']}",
             }
+
+        expected = query(bq, BASKET_SQL, as_of)
+        scored = {r["ticker"].upper() for r in ours}
+        missing = [f"{b['ticker']} ({b['company_name']})" for b in expected if b["ticker"] not in scored]
+        basket_moves = [r for r in ours if r["prob_change_1w"] is not None]
 
         first = rows[0]
         facts["model"] = {
@@ -212,6 +282,10 @@ def build_facts(bq, as_of):
                 {**card(r), "riskiest_share_of_universe": pct(r["pct_rank_in_universe"], 0, signed=False)}
                 for r in ours
             ],
+            "our_basket_scored": f"{len(ours)} of {len(expected)}",
+            "our_basket_not_scored": missing,
+            "our_basket_not_scored_reason": "a stock needs 126 trading days of history and a complete week of prices to get a score",
+            "our_basket_biggest_mover": card(max(basket_moves, key=lambda r: abs(r["prob_change_1w"]))) if basket_moves else None,
         }
         facts["sources"].append("marts.model_scores")
 
@@ -226,7 +300,7 @@ def build_facts(bq, as_of):
         facts["model"]["test_period"] = {
             "auc": {m: num(r["value"]) for m, r in sorted(auc.items())},
             "base_rate": pct(base, 0, signed=False) if base is not None else "n/a",
-            "rule": "no ML model beat the simple baselines on the pre-registered test, so the volatility baseline is served",
+            "rule": "no ML model beat the simple baselines on the pre-registered test, so the volatility baseline is served: the score is mostly a stock's own recent volatility",
         }
         facts["sources"].append("marts.model_evaluation")
 
@@ -246,7 +320,12 @@ class Brief(BaseModel):
     caveat: str = Field(description="One sentence on the limits of this system (not investment advice, model limits).")
 
 
-INSTRUCTIONS = """You write a one-page weekly brief on the state of the AI stock bubble for a business audience.
+INSTRUCTIONS = """You write a one-page weekly brief on the state of the AI stock bubble for a smart reader who is not a specialist.
+Explain what the readings mean in plain words; do not list raw field names or true/false flags.
+Lead with what matters most this week. For "watch", use the what_would_move_it facts: say which legs
+of the next trigger are already met and how far the rest are, using the distances exactly as given.
+If some of our basket is not scored, say how many are scored and which are missing.
+In the caveat, say the served model is the volatility baseline because no ML model beat it, and that this is not investment advice.
 Rules, all mandatory:
 - Use ONLY the facts in the JSON below. Do not use outside knowledge, news, or opinions.
 - Every number you write must appear in the facts exactly as written there (same digits, same % sign).
