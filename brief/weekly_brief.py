@@ -27,9 +27,9 @@ from pydantic import BaseModel, Field
 PROJECT = "market-bubble-alert"
 DATASET = "marts"
 TABLE = f"{PROJECT}.{DATASET}.weekly_briefs"
-DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_MODEL = "gemini-3.5-flash"  # flash-lite tags well but writes stiffly
 LOCATION = "global"
-PROMPT_VERSION = "brief-v1.2"
+PROMPT_VERSION = "brief-v1.3"
 
 # Integers up to this size may appear without being in the facts (counts such as
 # "three names"), but never with a % sign. Everything else must match a fact.
@@ -102,6 +102,26 @@ WHERE basket = 'speculative'
   AND (SAFE_CAST(NULLIF(CAST(removed_date AS STRING), '') AS DATE) IS NULL
        OR SAFE_CAST(CAST(removed_date AS STRING) AS DATE) > @as_of)
 """
+
+# Why a basket name has no score: the R5 screen in weekly_features (history, price, liquidity).
+SCREEN_SQL = f"""
+SELECT UPPER(ticker) AS ticker, days_listed, close, adv_20d_usd, is_screen_eligible, is_model_eligible
+FROM `{PROJECT}.{DATASET}.weekly_features`
+WHERE as_of = @as_of AND UPPER(ticker) IN UNNEST(@tickers)
+"""
+
+
+def unscored_reason(row):
+    if row is None:
+        return "listed too recently to have a weekly feature row (under 60 trading days)"
+    if (row["days_listed"] or 0) < 126:
+        return "fewer than 126 trading days of history"
+    if row["close"] is not None and row["close"] <= 2:
+        return "share price at or below the $2 screen"
+    if row["adv_20d_usd"] is not None and row["adv_20d_usd"] < 5_000_000:
+        return "trading volume below the $5M-a-day screen"
+    return "incomplete feature data this week"
+
 
 # One-line meanings, from docs/methodology.md section 3 (levels) and section 2 (conditions).
 LEVEL_MEANINGS = {
@@ -282,7 +302,16 @@ def build_facts(bq, as_of):
 
         expected = query(bq, BASKET_SQL, as_of)
         scored = {r["ticker"].upper() for r in ours}
-        missing = [f"{b['ticker']} ({b['company_name']})" for b in expected if b["ticker"] not in scored]
+        missing_t = [b for b in expected if b["ticker"] not in scored]
+        screen = {}
+        if missing_t:
+            from google.cloud import bigquery
+            cfg = bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("as_of", "DATE", rows[0]["as_of"]),
+                bigquery.ArrayQueryParameter("tickers", "STRING", [b["ticker"] for b in missing_t])])
+            screen = {r["ticker"]: dict(r) for r in bq.query(SCREEN_SQL, job_config=cfg).result()}
+        missing = [{"name": f"{b['company_name']} ({b['ticker']})", "reason": unscored_reason(screen.get(b["ticker"]))}
+                   for b in missing_t]
         basket_moves = [r for r in ours if r["prob_change_1w"] is not None]
 
         first = rows[0]
@@ -301,7 +330,7 @@ def build_facts(bq, as_of):
             ],
             "our_basket_scored": f"{len(ours)} of {len(expected)}",
             "our_basket_not_scored": missing,
-            "our_basket_not_scored_note": "these names have no score this week; do not give a reason",
+            "our_basket_not_scored_note": "screen rule: 126 trading days of history, share price above $2, $5M average daily trading",
             "our_basket_in_riskiest_10pct": f"{sum(1 for r in ours if (r['pct_rank_in_universe'] or 1) <= 0.10)} of {len(ours)} scored",
             "our_basket_biggest_mover": card(max(basket_moves, key=lambda r: abs(r["prob_change_1w"]))) if basket_moves else None,
             "our_basket_big_moves_must_mention": [card(r) for r in basket_moves if abs(r["prob_change_1w"]) >= 0.10],
@@ -347,7 +376,8 @@ Name companies by their short name (Nvidia, not NVIDIA Corporation).
 Every company in our_basket_big_moves_must_mention must be named, with its change, in the our_basket section.
 In our_basket, say how many of our scored names are in the riskiest 10% of the universe (our_basket_in_riskiest_10pct).
 For "watch", use the what_would_move_it facts in plain words: which parts of the next trigger are already met and how far the rest are.
-If some of our basket is not scored, say how many are scored and which are missing.
+If some of our basket is not scored, say how many are scored, which are missing, and the reason given for each.
+Describe declines in words ("6.7% below its high"), not with minus signs, and changes as "up 10.0 points".
 In the caveat, say the served model is the volatility baseline because no ML model beat it, and that this is not investment advice.
 Rules, all mandatory:
 - Use ONLY the facts in the JSON below. Do not use outside knowledge, news, or opinions.
