@@ -32,7 +32,8 @@ resource "google_monitoring_alert_policy" "api_5xx" {
       denominator_filter = "${local.api_filter} AND metric.type = \"run.googleapis.com/request_count\""
       comparison         = "COMPARISON_GT"
       threshold_value    = 0.01
-      duration           = "0s"
+      # Google rejects evaluation_missing_data with a zero duration; 60s is the shortest allowed.
+      duration           = "60s"
 
       aggregations {
         alignment_period     = local.api_alert_window
@@ -74,7 +75,8 @@ resource "google_monitoring_alert_policy" "api_latency" {
       filter          = "${local.api_filter} AND metric.type = \"run.googleapis.com/request_latencies\""
       comparison      = "COMPARISON_GT"
       threshold_value = 2000 # milliseconds
-      duration        = "0s"
+      # Google rejects evaluation_missing_data with a zero duration; 60s is the shortest allowed.
+      duration        = "60s"
 
       aggregations {
         alignment_period     = local.api_alert_window
