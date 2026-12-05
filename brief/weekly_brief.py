@@ -196,15 +196,15 @@ def transitions(d):
 
     up4 = {
         "trigger": "Level 4 REPRICING: armed, S&P 500 at least 10% below its high, AND (megacap median at least 15% below its high OR concentration ratio at least 5% below its 126-day high)",
-        "sp500_leg": gap(spx, -0.10),
-        "megacap_leg": gap(mega, -0.15),
-        "concentration_leg": gap(conc, -0.05),
+        "sp500_condition": gap(spx, -0.10),
+        "megacap_condition": gap(mega, -0.15),
+        "concentration_condition": gap(conc, -0.05),
     }
     up5 = {
         "trigger": "Level 5 WASHOUT: S&P 500 at least 20% below its high AND breadth at 90% or more AND credit at stress",
-        "sp500_leg": gap(spx, -0.20),
-        "breadth_leg": "already met" if breadth is not None and breadth >= 0.90 else "not met",
-        "credit_leg": "already met" if credit == "stress" else f"not met (credit is {credit})",
+        "sp500_condition": gap(spx, -0.20),
+        "breadth_condition": "already met" if breadth is not None and breadth >= 0.90 else "not met",
+        "credit_condition": "already met" if credit == "stress" else f"not met (credit is {credit})",
     }
     down = {
         "trigger": "Level 3 needs at least one deterioration condition: S&P 500 at least 5% below its high, OR concentration ratio at least 5% below its 126-day high, OR credit at stress. If none holds while armed, the dial drops to Level 2 (S&P within 5% of its high) or Level 1.",
@@ -225,10 +225,10 @@ def headline_fact(d, t):
     lvl = d["dial_level"]
     if lvl == 3:
         up = t["up_to_level_4"]
-        legs_met = [k for k in ("megacap_leg", "concentration_leg") if up[k] == "already met"]
-        if up["sp500_leg"] != "already met" and legs_met:
+        legs_met = [k for k in ("megacap_condition", "concentration_condition") if up[k] == "already met"]
+        if up["sp500_condition"] != "already met" and legs_met:
             return (f"The dial is one step from Level 4 REPRICING: the other conditions are already met, and the "
-                    f"S&P 500 needs {up['sp500_leg'].replace(' further to fall', '')} further decline to trigger it.")
+                    f"S&P 500 needs {up['sp500_condition'].replace(' further to fall', '')} further decline to trigger it.")
     return f"The dial is at Level {lvl} {d['dial_label']}."
 
 
@@ -484,7 +484,7 @@ def fact_check(brief_or_text, facts):
     return bad
 
 
-STYLE_RE = re.compile(r"_|\b(is|are) (true|false)\b|\bsp500\b|\bleg\b|\bbaseline_vol\b", re.I)
+STYLE_RE = re.compile(r"_|\b(is|are) (true|false)\b|\bsp500\b|\blegs?\b|\bbaseline_vol\b", re.I)
 
 
 def style_check(brief_or_text):

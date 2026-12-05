@@ -60,3 +60,8 @@ def test_served_model_rule_follows_data():
     assert "no ML model beat" in served_model_rule("baseline_drawdown")
     r = served_model_rule("logistic")
     assert "beat the simple baselines" in r and "no ML model" not in r
+
+
+def test_style_check_catches_plural_legs():
+    from weekly_brief import style_check
+    assert style_check("the concentration ratio legs are already met") == ["legs"]
