@@ -29,7 +29,7 @@ DATASET = "marts"
 TABLE = f"{PROJECT}.{DATASET}.weekly_briefs"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 LOCATION = "global"
-PROMPT_VERSION = "brief-v1.1"
+PROMPT_VERSION = "brief-v1.2"
 
 # Integers up to this size may appear without being in the facts (counts such as
 # "three names"), but never with a % sign. Everything else must match a fact.
@@ -133,7 +133,11 @@ def pct(x, digits=1, signed=True):
 
 def pts(x, digits=1):
     """A change in probability, 0.034 -> '+3.4 pts'."""
-    return "n/a" if x is None else f"{x * 100:+.{digits}f} pts"
+    if x is None:
+        return "n/a"
+    if abs(x * 100) < 0.05:
+        return "0.0 pts"
+    return f"{x * 100:+.{digits}f} pts"
 
 
 def num(x, digits=2):
@@ -192,6 +196,18 @@ def transitions(d):
     return {"up_to_level_4": up4, "up_to_level_5": up5, "down_from_level_3": down, "disarming": disarm}
 
 
+def headline_fact(d, t):
+    """The single most decision-relevant sentence, written in code so the model only has to use it."""
+    lvl = d["dial_level"]
+    if lvl == 3:
+        up = t["up_to_level_4"]
+        legs_met = [k for k in ("megacap_leg", "concentration_leg") if up[k] == "already met"]
+        if up["sp500_leg"] != "already met" and legs_met:
+            return (f"The dial is one step from Level 4 REPRICING: the other conditions are already met, and the "
+                    f"S&P 500 needs {up['sp500_leg'].replace(' further to fall', '')} further decline to trigger it.")
+    return f"The dial is at Level {lvl} {d['dial_label']}."
+
+
 def build_facts(bq, as_of):
     """Every number the brief may use, as display strings, plus their source tables."""
     dial_rows = query(bq, DIAL_SQL, as_of)
@@ -231,6 +247,7 @@ def build_facts(bq, as_of):
     }
     facts["dial"]["level_meanings"] = LEVEL_MEANINGS
     facts["dial"]["what_would_move_it"] = transitions(d)
+    facts["headline_fact"] = headline_fact(d, facts["dial"]["what_would_move_it"])
 
     try:
         u = query(bq, UNIVERSE_DIAL_SQL, as_of)
@@ -284,8 +301,10 @@ def build_facts(bq, as_of):
             ],
             "our_basket_scored": f"{len(ours)} of {len(expected)}",
             "our_basket_not_scored": missing,
-            "our_basket_not_scored_reason": "a stock needs 126 trading days of history and a complete week of prices to get a score",
+            "our_basket_not_scored_note": "these names have no score this week; do not give a reason",
+            "our_basket_in_riskiest_10pct": f"{sum(1 for r in ours if (r['pct_rank_in_universe'] or 1) <= 0.10)} of {len(ours)} scored",
             "our_basket_biggest_mover": card(max(basket_moves, key=lambda r: abs(r["prob_change_1w"]))) if basket_moves else None,
+            "our_basket_big_moves_must_mention": [card(r) for r in basket_moves if abs(r["prob_change_1w"]) >= 0.10],
         }
         facts["sources"].append("marts.model_scores")
 
@@ -322,8 +341,12 @@ class Brief(BaseModel):
 
 INSTRUCTIONS = """You write a one-page weekly brief on the state of the AI stock bubble for a smart reader who is not a specialist.
 Explain what the readings mean in plain words; do not list raw field names or true/false flags.
-Lead with what matters most this week. For "watch", use the what_would_move_it facts: say which legs
-of the next trigger are already met and how far the rest are, using the distances exactly as given.
+The summary must open with headline_fact (you may reword it, keeping its numbers).
+Never write field names, underscores, or words like true/false; say "the S&P 500", "the largest tech companies", "credit markets".
+Name companies by their short name (Nvidia, not NVIDIA Corporation).
+Every company in our_basket_big_moves_must_mention must be named, with its change, in the our_basket section.
+In our_basket, say how many of our scored names are in the riskiest 10% of the universe (our_basket_in_riskiest_10pct).
+For "watch", use the what_would_move_it facts in plain words: which parts of the next trigger are already met and how far the rest are.
 If some of our basket is not scored, say how many are scored and which are missing.
 In the caveat, say the served model is the volatility baseline because no ML model beat it, and that this is not investment advice.
 Rules, all mandatory:
@@ -410,6 +433,15 @@ def fact_check(brief_or_text, facts):
     return bad
 
 
+STYLE_RE = re.compile(r"_|\b(is|are) (true|false)\b|\bsp500\b|\bleg\b|\bbaseline_vol\b", re.I)
+
+
+def style_check(brief_or_text):
+    """Returns leaked field names / raw flags (empty list = pass)."""
+    text = brief_or_text if isinstance(brief_or_text, str) else brief_text(brief_or_text)
+    return sorted({m.group(0) for m in STYLE_RE.finditer(text)})
+
+
 def to_markdown(b, facts):
     lines = [f"# {b.title}", "", f"*Week of {facts['brief_date']}*", "", b.summary, "",
              "## The dial", b.dial, "", "## Stocks to watch", b.stocks, "", "## Our 11", b.our_basket, "",
@@ -465,7 +497,7 @@ def main():
     p.add_argument("--model", default=DEFAULT_MODEL)
     p.add_argument("--dry-run", action="store_true", help="print facts and brief, write nothing")
     p.add_argument("--table", default=TABLE)
-    p.add_argument("--tries", type=int, default=2, help="regenerate this many times if the fact-check fails")
+    p.add_argument("--tries", type=int, default=3, help="regenerate this many times if the fact-check fails")
     a = p.parse_args()
 
     from google.cloud import bigquery
@@ -477,8 +509,10 @@ def main():
     for attempt in range(1, a.tries + 1):
         brief = write_brief(facts, a.model)
         problems = fact_check(brief, facts)
-        print(f"\nAttempt {attempt}: fact-check {'PASSED' if not problems else 'FAILED, unmatched: ' + ', '.join(problems)}")
-        if not problems:
+        style = style_check(brief)
+        print(f"\nAttempt {attempt}: fact-check {'PASSED' if not problems else 'FAILED, unmatched: ' + ', '.join(problems)}"
+              f"; style {'PASSED' if not style else 'FAILED: ' + ', '.join(style)}")
+        if not problems and not style:
             break
 
     md = to_markdown(brief, facts)

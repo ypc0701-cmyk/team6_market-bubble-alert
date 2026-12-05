@@ -46,3 +46,9 @@ def test_ticker_digits_ignored():
 
 def test_trailing_zero_equivalence():
     assert fact_check("AUC 0.620", FACTS) == []
+
+
+def test_style_check_flags_field_names():
+    from weekly_brief import style_check
+    assert style_check("The sp500 leg has 3.3 pts to fall and deterioration is true.") == ["is true", "leg", "sp500"]
+    assert style_check("The S&P 500 needs a further 3.3 pts decline.") == []
