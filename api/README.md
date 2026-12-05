@@ -11,7 +11,11 @@ Serves the latest weekly drawdown-probability scores (issue #89).
 
 Every response includes `data_source`: `dummy` or `bigquery`.
 
-## Status: skeleton on dummy data
+## Status: real scores (since Dec 5)
+
+The API reads `marts.model_scores` (`api_data_source = "bigquery"`). Set it back to `dummy` only for local testing or if the warehouse is unavailable.
+
+### Dummy mode
 
 Until `marts.model_scores` exists, the API serves `dummy_scores.csv`, a copy of the contract's dummy rows (`docs/dummy_rows/phase2/model_scores.csv`, `model_version = dummy-0`), latest week only. **These numbers are not model output.**
 
