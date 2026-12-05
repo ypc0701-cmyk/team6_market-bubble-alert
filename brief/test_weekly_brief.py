@@ -52,3 +52,11 @@ def test_style_check_flags_field_names():
     from weekly_brief import style_check
     assert style_check("The sp500 leg has 3.3 pts to fall and deterioration is true.") == ["is true", "leg", "sp500"]
     assert style_check("The S&P 500 needs a further 3.3 pts decline.") == []
+
+
+def test_served_model_rule_follows_data():
+    from weekly_brief import served_model_rule
+    assert "volatility baseline" in served_model_rule("baseline_vol")
+    assert "no ML model beat" in served_model_rule("baseline_drawdown")
+    r = served_model_rule("logistic")
+    assert "beat the simple baselines" in r and "no ML model" not in r

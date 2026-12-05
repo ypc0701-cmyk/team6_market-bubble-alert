@@ -5,10 +5,14 @@ Flow:
                Phase 2 scores, evaluation) into one dictionary of display strings.
   2. write   - one Gemini call turns the facts into a structured brief (title,
                summary, sections). The prompt forbids numbers that are not in the facts.
-  3. check   - every number in the brief is matched against the facts. Any number
-               that is not there rejects the brief (rule: numbers come from our
-               tables, never from the model).
-  4. save    - the brief, its facts and the check result go to marts.weekly_briefs.
+  3. check   - every number in the brief must appear somewhere in the facts, and a
+               style check rejects leaked field names. What the fact-check proves:
+               no number was invented. What it does not prove: that each number is
+               attached to the right company or has the right sign (signs are ignored).
+               Sources are listed per brief (tables), not per claim.
+  4. save    - only a brief that passed both checks is saved to marts.weekly_briefs,
+               with its facts. If every attempt fails, nothing is saved and the script
+               exits with an error, so a scheduled run shows as failed.
 
 v1 uses the dial and the Phase 2 scores only. Headlines (part 3) and filing passages
 (part 4) plug in through the `context` slots once those tables are live.
@@ -29,7 +33,7 @@ DATASET = "marts"
 TABLE = f"{PROJECT}.{DATASET}.weekly_briefs"
 DEFAULT_MODEL = "gemini-3.5-flash"  # flash-lite tags well but writes stiffly
 LOCATION = "global"
-PROMPT_VERSION = "brief-v1.4"
+PROMPT_VERSION = "brief-v1.5"
 
 # Integers up to this size may appear without being in the facts (counts such as
 # "three names"), but never with a % sign. Everything else must match a fact.
@@ -228,6 +232,21 @@ def headline_fact(d, t):
     return f"The dial is at Level {lvl} {d['dial_label']}."
 
 
+SERVED_PLAIN = {
+    "baseline_vol": "the volatility baseline (the score is mostly a stock's own recent volatility)",
+    "baseline_drawdown": "the drawdown baseline (the score is mostly how far a stock sits below its high)",
+    "logistic": "the logistic regression model",
+    "boosted_trees": "the boosted trees model",
+}
+
+
+def served_model_rule(served):
+    plain = SERVED_PLAIN.get(served, served)
+    if served.startswith("baseline_"):
+        return f"no ML model beat the simple baselines on the pre-registered test, so {plain} is served"
+    return f"{plain} beat the simple baselines on the pre-registered test and is served"
+
+
 def build_facts(bq, as_of):
     """Every number the brief may use, as display strings, plus their source tables."""
     dial_rows = query(bq, DIAL_SQL, as_of)
@@ -348,7 +367,7 @@ def build_facts(bq, as_of):
         facts["model"]["test_period"] = {
             "auc": {m: num(r["value"]) for m, r in sorted(auc.items())},
             "base_rate": pct(base, 0, signed=False) if base is not None else "n/a",
-            "rule": "no ML model beat the simple baselines on the pre-registered test, so the volatility baseline is served: the score is mostly a stock's own recent volatility",
+            "rule": served_model_rule(facts["model"]["served_model"]),
         }
         facts["sources"].append("marts.model_evaluation")
 
@@ -380,7 +399,7 @@ If some of our basket is not scored, say how many are scored, which are missing,
 Describe declines in words ("6.7% below its high"), not with minus signs, and changes as "up 10.0 points".
 "Armed" describes the system, never the market or the bubble: write "the system has been armed since <date>",
 meaning the junk-first breakdown is on record. Write levels as "Level 3 TOPPING".
-In the caveat, say the served model is the volatility baseline because no ML model beat it, and that this is not investment advice.
+In the caveat, state which model is served and why, using the test_period rule, and that this is not investment advice.
 Rules, all mandatory:
 - Use ONLY the facts in the JSON below. Do not use outside knowledge, news, or opinions.
 - Every number you write must appear in the facts exactly as written there (same digits, same % sign).
@@ -549,10 +568,12 @@ def main():
 
     md = to_markdown(brief, facts)
     print("\n" + md)
+    if problems or style:
+        # Never save a failed brief: the dashboard shows the latest row.
+        raise SystemExit(f"\nNOT SAVED: failed after {a.tries} attempts "
+                         f"(unmatched numbers: {problems or 'none'}; style: {style or 'none'})")
     if a.dry_run:
         return
-    if problems:
-        print("\nNot saved as passed: the brief still has numbers that are not in the facts.")
     save(bq, facts, brief, md, a.model, problems, a.table)
 
 
