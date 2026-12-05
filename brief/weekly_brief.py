@@ -105,7 +105,7 @@ WHERE basket = 'speculative'
 
 # Why a basket name has no score: the R5 screen in weekly_features (history, price, liquidity).
 SCREEN_SQL = f"""
-SELECT UPPER(ticker) AS ticker, days_listed, close, adv_20d_usd, is_screen_eligible, is_model_eligible
+SELECT UPPER(ticker) AS ticker, days_listed, adj_close AS close, adv_20d_usd, is_screen_eligible, is_model_eligible
 FROM `{PROJECT}.{DATASET}.weekly_features`
 WHERE as_of = @as_of AND UPPER(ticker) IN UNNEST(@tickers)
 """
