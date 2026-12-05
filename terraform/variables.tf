@@ -17,7 +17,7 @@ variable "location" {
 variable "api_data_source" {
   description = "Where the model API reads scores: dummy (api/dummy_scores.csv) until model_scores exists, then bigquery"
   type        = string
-  default     = "dummy"
+  default     = "bigquery"
 
   validation {
     condition     = contains(["dummy", "bigquery"], var.api_data_source)
