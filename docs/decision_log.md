@@ -383,3 +383,12 @@ These entries were written before any universe ticker was selected and before an
 - Context: R4 ends the test period at "the last date with a final label (about 2026-08-21 at freeze)", and R6 scores it once. `weekly_labels` implemented the start but not the end (`as_of >= '2025-10-03'`). Since #111 the weekly run re-evaluates every Friday, so newly final labels would join the test set each week and the served model could change without any rule changing.
 - Decision: the test split is `2025-10-03` to `2026-08-28`. 2026-08-28 is the last weekly date whose 60 trading days had closed by the Nov 24 prices, and it is exactly the 48-week set evaluated on Nov 26, so the published R6 result is unchanged. The "about 2026-08-21" estimate predates moving the freeze to Nov 25. Weeks after 2026-08-28 get the split `gap` once their labels are final; they are still scored and shown, and are not used to choose the model.
 - No rule changed; this implements R4 as written.
+
+## Gemini access through a service account
+
+- Recorded: 2026-12-03
+- Owner: Chloe, Lane 5
+- Decision: The DAG calls Gemini and the embedding model on Vertex AI as `airflow-pipeline`, which gets the Vertex AI User role. LLM outputs go to a new dataset, `ai_datasets`. Both are in `terraform/genai.tf`.
+- Alternative considered: a Gemini API key from Google AI Studio, stored as an Astronomer secret.
+- Reason: a role on the existing service account adds no new secret to store, rotate or leak, and keeps access least-privilege and visible in the IAM table.
+- Not included yet: access for the dashboard's "Ask the dial" agent (part 6). It is a stretch goal, and because the dashboard is public, anyone could make it call Gemini and BigQuery on our bill. If we build it, it needs its own limits first (read-only account, a cap on bytes per query, short answers, a request limit).

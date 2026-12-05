@@ -101,6 +101,7 @@ The upload-limit line is needed after every Cloud Shell reset; without it the im
 | BigQuery dataset | `raw` | Lane 1 |
 | BigQuery dataset | `staging` | Lane 2 |
 | BigQuery dataset | `marts` | Lane 3 |
+| BigQuery dataset | `ai_datasets` | Phase 3: headline tags, filing embeddings |
 | Service account | `airflow-pipeline@market-bubble-alert.iam.gserviceaccount.com` | Airflow DAG |
 | Service account | `dashboard-runtime@market-bubble-alert.iam.gserviceaccount.com` | Dashboard on Cloud Run |
 | Cloud Run service | `market-bubble-dashboard` (us-east1) | Lane 4 |
@@ -116,7 +117,7 @@ The landing bucket, the three datasets and `airflow-pipeline` were created by ha
 | Javier | 3 | Viewer, BigQuery Job User, BigQuery Data Editor, Service Usage Consumer |
 | Myhill | 4 | Viewer, BigQuery Job User, BigQuery Data Viewer, Service Usage Consumer, Cloud Run Source Developer, Logs Viewer; Service Account User on `dashboard-runtime` and the Cloud Build service account |
 | Chloe | 5 | Owner |
-| airflow-pipeline (SA) | DAG | BigQuery Data Editor, BigQuery Job User, Storage Object Admin |
+| airflow-pipeline (SA) | DAG | BigQuery Data Editor, BigQuery Job User, Storage Object Admin, Vertex AI User (Gemini and embeddings, Phase 3) |
 | dashboard-runtime (SA) | Dashboard | BigQuery Job User (project), BigQuery Data Viewer on `marts` only |
 | Compute default SA (Cloud Build) | Build | Cloud Run Builder |
 
