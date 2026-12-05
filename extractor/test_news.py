@@ -86,23 +86,49 @@ def test_failed_ticker_is_not_deleted(monkeypatch):
     assert set(df["ticker"]) == {"NVDA"}
 
 
-def test_delete_is_scoped(monkeypatch):
-    seen = []
+class FakeBQ:
+    """Records SQL, created and deleted tables. fail_load=True makes the staging load fail."""
+    def __init__(self, fail_load=False):
+        self.sql, self.created, self.deleted, self.loads, self.fail_load = [], [], [], [], fail_load
 
-    class FakeBQ:
-        def create_table(self, *a, **k):
-            pass
+    def create_table(self, table, exists_ok=False):
+        self.created.append(table.table_id)
 
-        def query(self, sql, job_config=None):
-            seen.append((sql, job_config))
-            return type("J", (), {"result": lambda self: [[0]]})()
+    def delete_table(self, table_id, not_found_ok=False):
+        self.deleted.append(table_id)
 
-        def load_table_from_uri(self, *a, **k):
-            return type("J", (), {"result": lambda self: None})()
+    def query(self, sql, job_config=None):
+        self.sql.append((sql, job_config))
+        return type("J", (), {"result": lambda self: [[0]]})()
 
-    monkeypatch.setattr(nx.bigquery, "Client", lambda **k: FakeBQ())
-    nx.to_bigquery("gs://b/x.parquet", date(2026, 1, 1), date(2026, 1, 7), ["NVDA", "CRWV"])
-    sql, cfg = seen[0]
+    def load_table_from_uri(self, uri, table_id, job_config=None):
+        self.loads.append(table_id)
+        if self.fail_load:
+            raise RuntimeError("load failed")
+        return type("J", (), {"result": lambda self: None})()
+
+
+def test_replace_is_one_scoped_transaction(monkeypatch):
+    bq = FakeBQ()
+    monkeypatch.setattr(nx.bigquery, "Client", lambda **k: bq)
+    nx.to_bigquery("gs://b/x.parquet", date(2026, 1, 1), date(2026, 1, 7), ["NVDA", "CRWV"],
+                   table_id="p.raw.news_items")
+    stage = bq.loads[0]
+    assert stage.startswith("p.raw.news_items__stage_")          # loaded into staging, not target
+    sql, cfg = bq.sql[0]
+    assert sql.startswith("BEGIN TRANSACTION;") and sql.rstrip().endswith("COMMIT TRANSACTION;")
     assert "published_date BETWEEN @start AND @end" in sql and "ticker IN UNNEST(@tickers)" in sql
+    assert f"FROM `{stage}`" in sql
     params = {p.name: p for p in cfg.query_parameters}
     assert params["tickers"].values == ["CRWV", "NVDA"]
+    assert bq.deleted == [stage]                                   # staging dropped
+
+
+def test_failed_load_deletes_nothing(monkeypatch):
+    bq = FakeBQ(fail_load=True)
+    monkeypatch.setattr(nx.bigquery, "Client", lambda **k: bq)
+    with pytest.raises(RuntimeError):
+        nx.to_bigquery("gs://b/x.parquet", date(2026, 1, 1), date(2026, 1, 7), ["NVDA"],
+                       table_id="p.raw.news_items")
+    assert bq.sql == []                                            # no DELETE ever ran
+    assert len(bq.deleted) == 1                                    # staging still cleaned up

@@ -16,14 +16,22 @@ def airflow_credentials(target="dev"):
     if target not in ("dev", "prod"):
         raise ValueError(f"Unsupported Airflow dbt target: {target}")
 
-    from airflow.sdk import Connection
+    # Airflow 3 task subprocesses cannot use the task-runner
+    # connection context. The DAG passes the credentials securely
+    # through the subprocess environment instead.
+    key_json = os.environ.get("LANE2_GCP_KEY_JSON")
 
-    key = Connection.get(
-        "google_cloud_default"
-    ).extra_dejson["keyfile_dict"]
+    if key_json:
+        key = json.loads(key_json)
+    else:
+        from airflow.sdk import Connection
 
-    if isinstance(key, str):
-        key = json.loads(key)
+        key = Connection.get(
+            "google_cloud_default"
+        ).extra_dejson["keyfile_dict"]
+
+        if isinstance(key, str):
+            key = json.loads(key)
 
     if key.get("type") != "service_account":
         raise ValueError(
@@ -69,6 +77,7 @@ def airflow_credentials(target="dev"):
                 "LANE2_DBT_BIN",
                 "LANE2_DBT_PROJECT_DIR",
                 "MLFLOW_TRACKING_TOKEN",
+                "LANE2_GCP_KEY_JSON",
             )
         }
 
@@ -82,6 +91,10 @@ def airflow_credentials(target="dev"):
             os.environ["LANE2_DBT_PROJECT_DIR"] = (
                 "/usr/local/airflow/dbt"
             )
+
+            # Downstream scripts authenticate using the temporary keyfile.
+            # Do not propagate the original JSON secret unnecessarily.
+            os.environ.pop("LANE2_GCP_KEY_JSON", None)
 
             # A pre-existing local token must not override Airflow identity.
             os.environ.pop("MLFLOW_TRACKING_TOKEN", None)
