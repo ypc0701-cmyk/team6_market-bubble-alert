@@ -29,7 +29,7 @@ DATASET = "marts"
 TABLE = f"{PROJECT}.{DATASET}.weekly_briefs"
 DEFAULT_MODEL = "gemini-3.5-flash"  # flash-lite tags well but writes stiffly
 LOCATION = "global"
-PROMPT_VERSION = "brief-v1.3"
+PROMPT_VERSION = "brief-v1.4"
 
 # Integers up to this size may appear without being in the facts (counts such as
 # "three names"), but never with a % sign. Everything else must match a fact.
@@ -378,6 +378,8 @@ In our_basket, say how many of our scored names are in the riskiest 10% of the u
 For "watch", use the what_would_move_it facts in plain words: which parts of the next trigger are already met and how far the rest are.
 If some of our basket is not scored, say how many are scored, which are missing, and the reason given for each.
 Describe declines in words ("6.7% below its high"), not with minus signs, and changes as "up 10.0 points".
+"Armed" describes the system, never the market or the bubble: write "the system has been armed since <date>",
+meaning the junk-first breakdown is on record. Write levels as "Level 3 TOPPING".
 In the caveat, say the served model is the volatility baseline because no ML model beat it, and that this is not investment advice.
 Rules, all mandatory:
 - Use ONLY the facts in the JSON below. Do not use outside knowledge, news, or opinions.
