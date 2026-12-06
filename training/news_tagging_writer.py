@@ -11,6 +11,7 @@ from news_tagging_store import build_merge_sql
 PROJECT = "market-bubble-alert"
 DATASET = "marts_dev"
 TARGET = f"{PROJECT}.{DATASET}.news_tags_dev"
+PRODUCTION_TARGET = f"{PROJECT}.ai_datasets.news_tags"
 
 KEY_FIELDS = (
     "ticker",
@@ -80,22 +81,32 @@ def write_news_tags(
     *,
     client,
     allow_dev_write=False,
+    allow_prod_write=False,
+    target_table=TARGET,
 ):
-    """MERGE validated rows into the approved development table."""
+    """MERGE into an explicitly authorized, schema-checked table."""
 
     validate_rows(rows)
 
-    if not allow_dev_write:
-        raise PermissionError(
-            "BigQuery writes require allow_dev_write=True"
-        )
+    if target_table == TARGET:
+        if not allow_dev_write or allow_prod_write:
+            raise PermissionError(
+                "Development write requires only allow_dev_write=True"
+            )
+    elif target_table == PRODUCTION_TARGET:
+        if not allow_prod_write or allow_dev_write:
+            raise PermissionError(
+                "Production write requires only allow_prod_write=True"
+            )
+    else:
+        raise ValueError("Unapproved BigQuery target")
 
     if client.project != PROJECT:
         raise ValueError(
             "BigQuery client is using an unexpected project"
         )
 
-    target = client.get_table(TARGET)
+    target = client.get_table(target_table)
 
     expected_schema = {
         field.name: (field.field_type, field.mode)
@@ -112,8 +123,9 @@ def write_news_tags(
             "Development target schema does not match contract"
         )
 
+    target_dataset = target_table.split(".")[1]
     staging = (
-        f"{PROJECT}.{DATASET}."
+        f"{PROJECT}.{target_dataset}."
         f"news_tags_stage_{uuid4().hex}"
     )
 
@@ -132,7 +144,10 @@ def write_news_tags(
 
         load_job.result()
 
-        merge_sql = build_merge_sql(staging)
+        merge_sql = build_merge_sql(
+            staging,
+            target_table=target_table,
+        )
 
         merge_job = client.query(
             merge_sql,
@@ -144,7 +159,7 @@ def write_news_tags(
         return {
             "source_rows": len(rows),
             "affected_rows": merge_job.num_dml_affected_rows,
-            "target": TARGET,
+            "target": target_table,
         }
 
     finally:

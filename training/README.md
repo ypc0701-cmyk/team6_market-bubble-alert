@@ -131,3 +131,32 @@ Draft PR: https://github.com/ypc0701-cmyk/team6_market-bubble-alert/pull/103
 
 The approved modeling and evaluation rules are documented in
 docs/decision_log.md and docs/schema_contract_v0.3.md.
+
+
+## Phase 3: Gemini news tagging and SEC filing retrieval
+
+### News tagging
+Source: raw.news_items; destination: ai_datasets.news_tags. Model: Gemini 3.5 Flash-Lite.
+Preview: python training/run_news_tagging.py --since 2026-12-01 --limit 5
+Production requires --execute --allow-prod-write --max-gemini-requests N.
+Verified: 5 production news-tag rows, including 1 Gemini-classified candidate.
+
+### SEC filing embeddings
+Source: raw.filing_chunks; destination: ai_datasets.filing_embeddings.
+Model: gemini-embedding-001; RETRIEVAL_DOCUMENT; 768 dimensions.
+Preview: python training/run_filing_embeddings.py --ticker NVDA --form 10-K --section risk --limit 5
+Production requires --execute --allow-prod-write --max-embedding-requests N.
+Verified: 23 vectors across NVDA, GOOGL, META and CRWV (11 Risk Factors, 11 MD&A, 1 cover).
+
+### Semantic retrieval
+Query model task: RETRIEVAL_QUERY; retrieval: BigQuery VECTOR_SEARCH with cosine distance.
+Preview: python training/search_filing_embeddings.py --question 'What risks does NVIDIA disclose?' --ticker NVDA --top-k 5
+Add --execute to authorize one paid query embedding.
+Verified: 3 Risk Factors and 2 MD&A passages in the top five NVIDIA results.
+
+### Tests and limitations
+19 regression tests passed (10 SEC, 9 news-tagging).
+These are manually executed workflows, not verified scheduled Phase 3 DAGs.
+SEC indexing covers 23 of 8438 raw chunks; news tagging is a bounded sample.
+Retrieval returns cited passages; grounded answer generation is not implemented.
+Vertex AI requests may incur costs; retain all request budgets and write guards.
