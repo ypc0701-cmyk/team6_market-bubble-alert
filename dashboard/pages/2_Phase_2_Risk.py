@@ -129,8 +129,29 @@ st.header("Model card")
 model = latest.iloc[0]
 evaluation = data["model_evaluation"]
 st.caption("Evaluation below is retrospective for this model version; it was not necessarily available on the selected historical score date.")
-auc = evaluation.loc[evaluation.split.eq("test") & evaluation.population.eq("universe") & evaluation.metric.eq("auc") & evaluation.model_version.eq(model.model_version)]
-served = auc.loc[auc.model_name.eq(model.model_name)]
+test_rows = evaluation.loc[
+    evaluation.split.eq("test")
+    & evaluation.population.eq("universe")
+].copy()
+test_rows["_batch_time"] = pd.to_datetime(
+    test_rows.evaluated_at, utc=True, errors="coerce"
+)
+matching = test_rows.loc[
+    test_rows.model_name.eq(model.model_name)
+    & test_rows.model_version.eq(model.model_version)
+    & test_rows.metric.eq("auc")
+    & test_rows["_batch_time"].notna()
+]
+if matching.empty:
+    cohort = test_rows.iloc[0:0]
+else:
+    batch_time = matching["_batch_time"].max()
+    cohort = test_rows.loc[test_rows["_batch_time"].eq(batch_time)]
+auc = cohort.loc[cohort.metric.eq("auc")]
+served = auc.loc[
+    auc.model_name.eq(model.model_name)
+    & auc.model_version.eq(model.model_version)
+]
 st.write(f"Served model: **{model.model_name}** · Version: **{model.model_version}**")
 trained_at = pd.to_datetime(model.get("trained_at"), utc=True, errors="coerce")
 if pd.isna(trained_at):
@@ -150,17 +171,29 @@ else:
         best = baselines.sort_values("value", ascending=False).iloc[0]
         st.write(f"Best simple baseline: **{best.model_name}**, AUC **{best.value:.3f}**.")
     beat = row.beats_best_baseline
-    if pd.isna(beat):
+    if model.model_name in {"baseline_drawdown", "baseline_vol"}:
+        baseline_label = {
+            "baseline_drawdown": "drawdown",
+            "baseline_vol": "volatility",
+        }[model.model_name]
+        st.info(f"The served model is the {baseline_label} baseline.")
+    elif pd.isna(beat):
         st.info("Baseline superiority has not been established for the served model.")
-    elif model.model_name in {"baseline_drawdown", "baseline_vol"}:
-        st.info("The served model is a simple baseline; an ML improvement is not established here.")
     elif str(beat).lower() == "true":
         st.success("Evaluation reports an improvement over the best baseline.")
     else:
         st.info("Evaluation does not establish an improvement over the best baseline, even if the point estimate is higher.")
     st.caption(f"Evaluated: {row.evaluated_at}. Historical test performance does not validate outcomes for newly issued forecasts.")
-    comparison = evaluation.loc[evaluation.split.eq("test") & evaluation.population.eq("universe") & evaluation.model_version.eq(model.model_version)]
-    comparison = comparison.loc[comparison.model_name.isin([model.model_name, "baseline_drawdown", "baseline_vol"])]
+    comparison = cohort.loc[
+        cohort.model_name.isin([
+            "baseline_drawdown", "baseline_vol",
+            "logistic", "boosted_trees",
+        ])
+    ]
+    st.caption(
+        "Comparison uses the same evaluation batch. "
+        "The highest test AUC alone does not determine the served model."
+    )
     comparison = comparison.sort_values("evaluated_at").drop_duplicates(["model_name", "metric"], keep="last").pivot(index="model_name", columns="metric", values="value")
     st.dataframe(comparison.reindex(columns=["auc", "precision_top_decile", "brier"]).round(3), hide_index=False)
     st.caption("AUC measures discrimination, not accuracy. Top-decile precision measures events among the highest-risk 10%; Brier measures probability error (lower is better).")
