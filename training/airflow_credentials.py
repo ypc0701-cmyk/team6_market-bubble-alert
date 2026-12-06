@@ -106,3 +106,13 @@ def airflow_credentials(target="dev"):
                     os.environ.pop(name, None)
                 else:
                     os.environ[name] = value
+
+
+@contextmanager
+def phase3_credentials():
+    """Use Airflow subprocess credentials when supplied; otherwise use ADC."""
+    if os.environ.get("LANE2_GCP_KEY_JSON"):
+        with airflow_credentials(target="prod"):
+            yield
+    else:
+        yield

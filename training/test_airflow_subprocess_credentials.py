@@ -230,5 +230,46 @@ class CredentialTests(unittest.TestCase):
         run_mock.assert_not_called()
 
 
+
+
+
+class Phase3CredentialTests(unittest.TestCase):
+
+    def test_phase3_uses_airflow_credentials_and_cleans_up(self):
+        helper = load_credential_helper()
+
+        with patch.dict(
+            os.environ,
+            {"LANE2_GCP_KEY_JSON": json.dumps(DUMMY_KEY)},
+        ):
+            with helper.phase3_credentials():
+                keyfile = os.environ.get(
+                    "GOOGLE_APPLICATION_CREDENTIALS"
+                )
+                self.assertTrue(keyfile)
+                self.assertTrue(Path(keyfile).is_file())
+                self.assertNotIn("LANE2_GCP_KEY_JSON", os.environ)
+
+            self.assertFalse(Path(keyfile).exists())
+            self.assertIn("LANE2_GCP_KEY_JSON", os.environ)
+
+    def test_phase3_preserves_local_adc(self):
+        helper = load_credential_helper()
+
+        with patch.dict(
+            os.environ,
+            {"LANE2_GCP_KEY_JSON": ""},
+        ):
+            before = os.environ.get(
+                "GOOGLE_APPLICATION_CREDENTIALS"
+            )
+
+            with helper.phase3_credentials():
+                self.assertEqual(
+                    os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"),
+                    before,
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

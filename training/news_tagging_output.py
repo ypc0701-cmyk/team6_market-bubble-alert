@@ -1,4 +1,4 @@
-﻿"""BigQuery output contract for Phase 3 news tagging."""
+"""BigQuery output contract for Phase 3 news tagging."""
 
 
 
@@ -82,7 +82,7 @@ def result_to_row(record, result):
 
         "news_id": int(record["news_id"]),
 
-        "model_version": MODEL_VERSION,
+        "model_version": (result.model_version or MODEL_VERSION),
 
         "prompt_version": PROMPT_VERSION,
 

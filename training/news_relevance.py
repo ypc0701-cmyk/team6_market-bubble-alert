@@ -1,4 +1,4 @@
-﻿"""Conservative local prefilter for company-specific financial headlines."""
+"""Conservative local prefilter for company-specific financial headlines."""
 
 import re
 from dataclasses import dataclass
@@ -19,8 +19,8 @@ class RelevanceResult:
 
 COMPANY_ALIASES = {
     "NVDA": ("NVIDIA",),
-    "MSFT": ("Microsoft",),
-    "GOOGL": ("Google", "Alphabet"),
+    "MSFT": ("Microsoft", "Azure"),
+    "GOOGL": ("Google", "Alphabet", "Waymo", "YouTube", "DeepMind"),
     "META": ("Meta Platforms", "Meta", "Facebook", "Instagram"),
     "AMZN": ("Amazon", "AWS"),
     "AVGO": ("Broadcom",),
