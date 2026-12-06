@@ -286,4 +286,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    from airflow_credentials import phase3_credentials
+
+    with phase3_credentials():
+        main()

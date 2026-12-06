@@ -155,8 +155,38 @@ Add --execute to authorize one paid query embedding.
 Verified: 3 Risk Factors and 2 MD&A passages in the top five NVIDIA results.
 
 ### Tests and limitations
-19 regression tests passed (10 SEC, 9 news-tagging).
+26 regression tests passed (10 SEC, 9 news-tagging, 7 Airflow authentication).
 These are manually executed workflows, not verified scheduled Phase 3 DAGs.
 SEC indexing covers 23 of 8438 raw chunks; news tagging is a bounded sample.
 Retrieval returns cited passages; grounded answer generation is not implemented.
 Vertex AI requests may incur costs; retain all request budgets and write guards.
+
+
+### Phase 3 Airflow authentication and handoff
+
+Both production runners support Google Application Default Credentials
+for local execution. When an Airflow subprocess supplies
+`LANE2_GCP_KEY_JSON`, the shared `phase3_credentials()` helper
+temporarily configures `GOOGLE_APPLICATION_CREDENTIALS` before
+initializing BigQuery or Vertex AI clients.
+
+The temporary credential file is removed after execution. No
+service-account credentials should be printed or committed.
+
+Entry points:
+- `python training/run_news_tagging.py`
+- `python training/run_filing_embeddings.py`
+
+Both require their documented execution flags and explicit paid-request
+budgets for production writes.
+
+Lane 1 owns Airflow scheduling and deployment. These Lane 2 runners
+are integration-ready at the code level, but scheduled execution in
+Astronomer has not been verified. Do not claim automated production
+tagging or embedding coverage until deployment succeeds.
+
+Regression verification:
+`python -m unittest discover -s training -p "test_*.py" -v`
+
+As of 2026-12-05, all 26 Lane 2 regression tests and 28 selected
+production dbt tests passed. The production scoring DAG was not changed.
