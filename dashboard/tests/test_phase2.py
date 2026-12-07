@@ -39,3 +39,47 @@ def test_first_week_change_is_unavailable_not_zero():
     assert app.dataframe[0].value["Weekly change"].str.contains("first scored week").all()
     assert any("No dial reading" in item.value for item in app.info)
     assert not any(item.label == "Official dial" for item in app.metric)
+
+
+def _check_distinct_model_versions(monkeypatch, served_model):
+    import streamlit as st
+
+    original_read_csv = pd.read_csv
+
+    def read_csv(path, *args, **kwargs):
+        frame = original_read_csv(path, *args, **kwargs)
+        name = Path(path).name
+        if name == "model_scores.csv":
+            frame["model_name"] = served_model
+            frame["model_version"] = served_model + "-test-version"
+        elif name == "model_evaluation.csv":
+            frame["model_version"] = (
+                frame["model_name"] + "-test-version"
+            )
+        return frame
+
+    st.cache_data.clear()
+    monkeypatch.setattr(pd, "read_csv", read_csv)
+    try:
+        app = AppTest.from_file(str(PAGE)).run(timeout=30)
+        assert not app.exception
+        comparison = app.dataframe[1].value
+        assert set(comparison.index) == {
+            "baseline_drawdown", "baseline_vol",
+            "logistic", "boosted_trees",
+        }
+        if served_model == "baseline_vol":
+            assert any(
+                "served model is the volatility baseline" in item.value
+                for item in app.info
+            )
+    finally:
+        st.cache_data.clear()
+
+
+def test_comparison_keeps_models_with_distinct_versions(monkeypatch):
+    _check_distinct_model_versions(monkeypatch, "logistic")
+
+
+def test_served_baseline_has_explicit_message(monkeypatch):
+    _check_distinct_model_versions(monkeypatch, "baseline_vol")
