@@ -16,6 +16,8 @@ from airflow.sdk import Asset, dag, get_current_context, task
 
 # Same name as in prices_daily.py; Airflow matches Assets by name.
 PRICES_DONE = Asset("prices_daily_done")
+# Sent when scoring succeeds; starts dags/phase3_weekly.py (brief, tagging, embeddings).
+SCORES_DONE = Asset("weekly_scores_done")
 
 
 def run_date_from_events(events, fallback):
@@ -94,7 +96,7 @@ def lane2_phase2_weekly_dev():
         print(f"Triggered by prices_daily_done for run_date {run_date} ({run_date:%A})")
         return run_date.isoweekday() == 5
 
-    @task
+    @task(outlets=[SCORES_DONE])
     def run_weekly_pipeline():
         import json
         import os
@@ -144,6 +146,16 @@ def lane2_phase2_weekly_dev():
             check=True,
             env=env,
         )
+
+        # Tell phase3_weekly which market date was scored.
+        import pendulum
+
+        ctx = get_current_context()
+        run_date = run_date_from_events(
+            ctx.get("triggering_asset_events"),
+            pendulum.now("America/New_York").date(),
+        )
+        ctx["outlet_events"][SCORES_DONE].extra = {"run_date": run_date}
 
     friday_or_manual() >> run_weekly_pipeline()
 
