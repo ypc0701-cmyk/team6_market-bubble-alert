@@ -118,7 +118,7 @@ The landing bucket, the three datasets and `airflow-pipeline` were created by ha
 | Myhill | 4 | Viewer, BigQuery Job User, BigQuery Data Viewer, Service Usage Consumer, Cloud Run Source Developer, Logs Viewer; Service Account User on `dashboard-runtime` and the Cloud Build service account |
 | Chloe | 5 | Owner |
 | airflow-pipeline (SA) | DAG | BigQuery Data Editor, BigQuery Job User, Storage Object Admin, Vertex AI User (Gemini and embeddings, Phase 3) |
-| dashboard-runtime (SA) | Dashboard | BigQuery Job User (project), BigQuery Data Viewer on `marts` only |
+| dashboard-runtime (SA) | Dashboard | BigQuery Job User (project), BigQuery Data Viewer on `marts`, plus read on two tables for the News Sentiment page: `ai_datasets.news_tags` and `raw.news_items` (Terraform, `dashboard_access.tf`) |
 | Compute default SA (Cloud Build) | Build | Cloud Run Builder |
 
 Service Usage Consumer was added on Oct 12: Python client libraries need it when running locally with user credentials.

@@ -403,3 +403,11 @@ These entries were written before any universe ticker was selected and before an
 - MLflow: Experiment tracking was verified for development training. A new production MLflow training run is not created when existing models are reused for scoring.
 - Limitation: This is a deliberate implementation boundary, not evidence that continuous retraining or production model monitoring has been completed. Model refreshes and their associated validation remain future work.
 - Safeguard: Keep the working production scoring workflow unchanged during Phase 3 integration.
+
+## Dashboard read access for news sentiment
+
+- Recorded: 2026-12-07
+- Owner: Chloe, Lane 5 (requested by Myhill, Lane 4)
+- Decision: `dashboard-runtime` gets BigQuery Data Viewer on two tables only, `ai_datasets.news_tags` and `raw.news_items`, so the News Sentiment page (#131) can show tagged headlines with their source links. Defined in `terraform/dashboard_access.tf`.
+- Alternative considered: a dbt model in `marts` that joins the two, so the dashboard keeps reading `marts` only. Not possible before the Dec 8 presentation.
+- Tradeoff: the dashboard now reads two tables outside `marts`. Access stays read-only and table-level, not whole datasets, and the dashboard makes no Gemini calls. Moving the join into `marts` is a cleanup candidate.
