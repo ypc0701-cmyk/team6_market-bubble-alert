@@ -1,4 +1,4 @@
-﻿"""Gemini-based structured classification of company news headlines."""
+"""Gemini-based structured classification of company news headlines."""
 
 
 
@@ -37,8 +37,8 @@ def classify_headline(
     model: str = DEFAULT_MODEL,
 
     summary: str | None = None,
-
-) -> NewsTag:
+    return_model_info: bool = False,
+) -> NewsTag | tuple[NewsTag, str]:
 
     """Classify company news using headline and optional summary."""
 
@@ -77,6 +77,7 @@ def classify_headline(
         "A passing mention, ETF holding, retail listing, historical comparison, "
 
         "or inclusion in a list of companies is insufficient by itself. "
+        "A headline listing multiple companies moving together in the market, ""without specific information about the target company, is not relevant. ""For example, a headline saying NVIDIA, Broadcom, and AMD all rose ""without explaining a company-specific development is not relevant ""to any of them. "
 
         "Do not confuse third-party actions with actions of the target company. "
 
@@ -164,19 +165,34 @@ def classify_headline(
 
 
 
+    returned_version = getattr(response, "model_version", None)
+
+    actual_model = (
+        returned_version
+        if isinstance(returned_version, str)
+        and returned_version.strip()
+        else model
+    )
+
+    def finish(tag):
+        validated = NewsTag.model_validate(tag)
+        if return_model_info:
+            return validated, actual_model
+        return validated
+
     parsed = response.parsed
 
 
 
     if isinstance(parsed, NewsTag):
 
-        return NewsTag.model_validate(parsed.model_dump())
+        return finish(parsed.model_dump())
 
 
 
     if isinstance(parsed, dict):
 
-        return NewsTag.model_validate(parsed)
+        return finish(parsed)
 
 
 
@@ -184,7 +200,7 @@ def classify_headline(
 
         try:
 
-            return NewsTag.model_validate_json(response.text)
+            return finish(NewsTag.model_validate_json(response.text))
 
         except ValidationError as exc:
 

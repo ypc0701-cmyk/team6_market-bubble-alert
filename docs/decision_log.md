@@ -392,3 +392,14 @@ These entries were written before any universe ticker was selected and before an
 - Alternative considered: a Gemini API key from Google AI Studio, stored as an Astronomer secret.
 - Reason: a role on the existing service account adds no new secret to store, rotate or leak, and keeps access least-privilege and visible in the IAM table.
 - Not included yet: access for the dashboard's "Ask the dial" agent (part 6). It is a stretch goal, and because the dashboard is public, anyone could make it call Gemini and BigQuery on our bill. If we build it, it needs its own limits first (read-only account, a cap on bytes per query, short answers, a request limit).
+
+## Phase 2 production scoring: reuse the evaluated models
+
+- Recorded: 2026-12-05
+- Owner: Ahrar, Lane 2
+- Implementation: The production weekly scoring workflow reuses the BigQuery ML models trained on 2026-11-26 rather than retraining all four models every Friday.
+- Reason: The evaluated model versions and R6 serving decision remain stable while the weekly workflow refreshes current features and scores. Retraining each week would introduce new model versions and require repeated evaluation and selection before serving.
+- Model selection: The volatility-only baseline remains the served model under the existing R6 decision. This operational clarification does not reopen the fixed evaluation period or change the selection rule.
+- MLflow: Experiment tracking was verified for development training. A new production MLflow training run is not created when existing models are reused for scoring.
+- Limitation: This is a deliberate implementation boundary, not evidence that continuous retraining or production model monitoring has been completed. Model refreshes and their associated validation remain future work.
+- Safeguard: Keep the working production scoring workflow unchanged during Phase 3 integration.

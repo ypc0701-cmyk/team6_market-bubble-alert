@@ -13,8 +13,10 @@ KEY_FIELDS = (
 )
 
 ALLOWED_PROJECT = "market-bubble-alert"
-ALLOWED_DATASET = "marts_dev"
-ALLOWED_TABLE = "news_tags_dev"
+ALLOWED_TARGETS = {
+    "market-bubble-alert.marts_dev.news_tags_dev",
+    "market-bubble-alert.ai_datasets.news_tags",
+}
 
 
 def build_merge_sql(
@@ -25,14 +27,10 @@ def build_merge_sql(
 ) -> str:
     """Build a deduplicating MERGE statement without executing it."""
 
-    allowed_target = (
-        f"{ALLOWED_PROJECT}.{ALLOWED_DATASET}.{ALLOWED_TABLE}"
-    )
+    if target_table not in ALLOWED_TARGETS:
+        raise ValueError("Unapproved news-tagging target")
 
-    if target_table != allowed_target:
-        raise ValueError(
-            "Target must be the approved development table"
-        )
+    target_dataset = target_table.split(".")[1]
 
     parts = staging_table.split(".")
 
@@ -41,8 +39,10 @@ def build_merge_sql(
 
     project, dataset, table = parts
 
-    if project != ALLOWED_PROJECT or dataset != ALLOWED_DATASET:
-        raise ValueError("Staging table must be in marts_dev")
+    if project != ALLOWED_PROJECT or dataset != target_dataset:
+        raise ValueError(
+            "Staging table must share the approved target dataset"
+        )
 
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table):
         raise ValueError("Invalid staging table name")
